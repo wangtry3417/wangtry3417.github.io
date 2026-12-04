@@ -1,0 +1,1467 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-HK">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#003366">
+<title>GPS 路線規劃｜最快路線</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+<style>
+  :root{
+    --primary:#003366; --primary-2:#0b4a8b; --route:#0b3d91;
+    --bg:#f0f4f8; --card:#ffffff; --text:#1f2d3d; --muted:#6b7a8c; --border:#dde3ea;
+    --danger:#c0392b; --success:#1e8e3e; --warn:#e67e22;
+    --header-h:56px; --bar-h:64px; --radius:14px;
+    --shadow:0 2px 10px rgba(0,30,60,.08);
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%}
+  body{
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif;
+    background:var(--bg); color:var(--text); overflow:hidden; -webkit-tap-highlight-color:transparent;
+  }
+  button{font-family:inherit;cursor:pointer}
+  .hidden{display:none !important}
+  .muted{color:var(--muted)}
+  .small{font-size:12px}
+
+  /* ---------- Header ---------- */
+  header{
+    height:var(--header-h); background:var(--primary); color:#fff;
+    display:flex; align-items:center; justify-content:space-between; padding:0 14px;
+    box-shadow:0 2px 6px rgba(0,0,0,.25); position:relative; z-index:1100;
+  }
+  header h1{font-size:18px;margin:0;display:flex;align-items:center;gap:8px;font-weight:600;white-space:nowrap}
+  .gps-status{font-size:12px;display:flex;align-items:center;gap:6px;background:rgba(255,255,255,.14);padding:5px 10px;border-radius:20px;max-width:55%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+  .dot{width:8px;height:8px;border-radius:50%;background:#aaa;flex:none}
+  .dot.ok{background:#4cd964}
+  .dot.wait{background:#ffcc00;animation:blink 1s infinite}
+  .dot.err{background:#ff6b6b}
+  @keyframes blink{50%{opacity:.3}}
+
+  /* ---------- Layout ---------- */
+  main{
+    position:absolute; top:var(--header-h); left:0; right:0;
+    bottom:calc(var(--bar-h) + env(safe-area-inset-bottom, 0px));
+    display:flex; flex-direction:row;
+  }
+  #panel{width:400px;flex:none;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:12px;-webkit-overflow-scrolling:touch}
+  #mapWrap{flex:1;position:relative;min-height:200px}
+  #map{position:absolute;inset:0;background:#dfe6ee}
+  @media (max-width:899px){
+    main{flex-direction:column}
+    #mapWrap{order:-1;flex:none;height:44%}
+    #panel{width:auto;flex:1;padding:10px}
+  }
+
+  /* ---------- Cards ---------- */
+  .card{background:var(--card);border-radius:var(--radius);box-shadow:var(--shadow);padding:14px;flex:none}
+  .card-title{font-weight:700;font-size:15px;margin:0 0 10px;color:var(--primary);display:flex;align-items:center;gap:6px}
+
+  .field{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+  .pin-dot{width:14px;height:14px;border-radius:50%;flex:none;border:3px solid #fff;box-shadow:0 0 0 2px currentColor}
+  .pin-dot.start{color:var(--success);background:var(--success)}
+  .pin-dot.dest{color:var(--danger);background:var(--danger)}
+  .ac-wrap{position:relative;flex:1;min-width:0}
+  .ac-wrap input{
+    width:100%;height:42px;border:1px solid var(--border);border-radius:10px;padding:0 12px;font-size:15px;
+    background:#f8fafc;color:var(--text);outline:none;transition:border-color .15s, box-shadow .15s;
+  }
+  .ac-wrap input:focus{border-color:var(--primary-2);box-shadow:0 0 0 3px rgba(11,74,139,.15);background:#fff}
+  .icon-btn{
+    width:42px;height:42px;flex:none;border:1px solid var(--border);background:#fff;border-radius:10px;
+    font-size:18px;color:var(--primary);display:flex;align-items:center;justify-content:center;
+  }
+  .icon-btn:active{background:#eef3f8}
+  .ac-list{
+    position:absolute;left:0;right:0;top:46px;z-index:1500;list-style:none;margin:0;padding:4px 0;
+    background:#fff;border:1px solid var(--border);border-radius:10px;box-shadow:0 8px 24px rgba(0,30,60,.18);
+    max-height:300px;overflow-y:auto;display:none;
+  }
+  .ac-list.show{display:block}
+  .ac-list li{padding:9px 12px;cursor:pointer;display:flex;gap:10px;align-items:flex-start;border-bottom:1px solid #f1f4f7}
+  .ac-list li:last-child{border-bottom:none}
+  .ac-list li.active,.ac-list li:hover{background:#eef4fb}
+  .ac-list li.msg{cursor:default;color:var(--muted);font-size:13px;justify-content:center}
+  .ac-list li.msg:hover{background:#fff}
+  .ac-ico{font-size:16px;line-height:20px;flex:none}
+  .ac-title{font-size:14px;font-weight:600;line-height:20px}
+  .ac-sub{font-size:12px;color:var(--muted);line-height:16px;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+
+  .row-between{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:2px 0 8px 22px}
+  .link-btn{background:none;border:none;color:var(--primary-2);font-size:13px;padding:4px 6px;border-radius:6px}
+  .link-btn:active{background:#eef3f8}
+  .quick{font-size:12px;color:var(--muted);display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+  .chip{border:1px solid var(--border);background:#fff;border-radius:16px;padding:3px 10px;font-size:12px;color:var(--primary)}
+  .chip:active{background:#eef3f8}
+
+  .modes{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;background:#eef2f6;padding:4px;border-radius:12px;margin:10px 0}
+  .mode{border:none;background:transparent;border-radius:9px;padding:8px 4px;font-size:18px;display:flex;flex-direction:column;align-items:center;gap:2px;color:var(--muted)}
+  .mode span{font-size:12px;font-weight:600}
+  .mode.active{background:#fff;color:var(--primary);box-shadow:0 1px 4px rgba(0,0,0,.12)}
+
+  .primary-btn{
+    width:100%;height:46px;border:none;border-radius:12px;background:var(--primary);color:#fff;font-size:16px;font-weight:700;
+    display:flex;align-items:center;justify-content:center;gap:8px;transition:background .15s, opacity .15s;
+  }
+  .primary-btn:hover{background:var(--primary-2)}
+  .primary-btn:disabled{opacity:.5;cursor:not-allowed}
+  .primary-btn.outline{background:#fff;color:var(--primary);border:2px solid var(--primary);margin-top:12px}
+  .primary-btn.outline.on{background:var(--success);border-color:var(--success);color:#fff}
+  .hint{font-size:12px;color:var(--muted);margin:10px 0 0;line-height:1.5}
+
+  /* ---------- Summary ---------- */
+  .sum-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px}
+  .badge{font-size:12px;font-weight:700;padding:4px 10px;border-radius:20px;white-space:nowrap}
+  .badge.fastest{background:#e3ecfa;color:var(--route)}
+  .badge.alt{background:#eceff3;color:#556270}
+  .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+  .stat{background:#f5f8fb;border-radius:10px;padding:10px 6px;text-align:center}
+  .stat-val{font-size:18px;font-weight:800;color:var(--primary);line-height:1.2;word-break:keep-all}
+  .stat-lbl{font-size:11px;color:var(--muted);margin-top:3px}
+  #sumNote{margin-top:8px;line-height:1.5}
+
+  /* ---------- Alternatives ---------- */
+  .alt-list{display:flex;flex-direction:column;gap:6px}
+  .alt-item{
+    display:flex;align-items:center;gap:10px;padding:10px;border:1px solid var(--border);border-radius:10px;background:#fff;text-align:left;width:100%;
+  }
+  .alt-item.selected{border-color:var(--route);background:#f2f6fd;box-shadow:inset 3px 0 0 var(--route)}
+  .alt-swatch{width:28px;height:0;border-top:5px solid var(--route);flex:none;border-radius:3px}
+  .alt-swatch.dashed{border-top:4px dashed #9aa5b1}
+  .alt-main{flex:1;min-width:0}
+  .alt-time{font-weight:700;font-size:15px}
+  .alt-sub{font-size:12px;color:var(--muted)}
+
+  /* ---------- Steps ---------- */
+  .collapse-head{
+    width:100%;background:none;border:none;padding:0;display:flex;justify-content:space-between;align-items:center;
+    font-weight:700;font-size:15px;color:var(--primary);
+  }
+  .collapse-head small{color:var(--muted);font-weight:500}
+  .chev{transition:transform .2s;font-size:18px}
+  .collapse-head[aria-expanded="true"] .chev{transform:rotate(180deg)}
+  .steps{list-style:none;margin:10px 0 0;padding:0;max-height:2000px;overflow:hidden;transition:max-height .25s}
+  .steps.collapsed{max-height:0;margin:0}
+  .steps li{display:flex;gap:10px;padding:10px 4px;border-top:1px solid #eef1f4;cursor:pointer;align-items:flex-start}
+  .steps li:hover{background:#f7f9fc}
+  .steps li.current{background:#e9f1fc}
+  .step-ico{width:30px;height:30px;border-radius:50%;background:#eaf0f7;color:var(--primary);display:flex;align-items:center;justify-content:center;font-size:16px;flex:none;font-weight:700}
+  .step-txt{flex:1;font-size:14px;line-height:1.45}
+  .step-dist{font-size:12px;color:var(--muted);white-space:nowrap;padding-top:2px}
+
+  .about{font-size:11.5px;color:var(--muted);line-height:1.6}
+  .about a{color:var(--primary-2)}
+
+  /* ---------- Map overlays ---------- */
+  .map-fab{
+    position:absolute;right:10px;bottom:16px;z-index:900;width:44px;height:44px;border-radius:50%;
+    background:#fff;border:none;box-shadow:0 2px 8px rgba(0,0,0,.25);font-size:20px;color:var(--primary);
+  }
+  .click-hint{
+    position:absolute;left:10px;bottom:16px;z-index:900;background:rgba(0,51,102,.88);color:#fff;font-size:12px;
+    padding:6px 10px;border-radius:16px;pointer-events:none;
+  }
+  #mapLoading{
+    position:absolute;inset:0;z-index:950;background:rgba(240,244,248,.55);display:flex;align-items:center;justify-content:center;flex-direction:column;gap:10px;
+    font-size:14px;color:var(--primary);font-weight:600;
+  }
+  .spinner{width:38px;height:38px;border:4px solid #c9d6e4;border-top-color:var(--primary);border-radius:50%;animation:spin .8s linear infinite}
+  @keyframes spin{to{transform:rotate(360deg)}}
+
+  .track-card{
+    position:absolute;top:10px;left:50%;transform:translateX(-50%);z-index:1000;width:min(94%,420px);
+    background:var(--primary);color:#fff;border-radius:14px;box-shadow:0 6px 20px rgba(0,0,0,.3);padding:12px 14px;
+  }
+  .track-next{display:flex;gap:12px;align-items:center}
+  .track-icon{width:44px;height:44px;border-radius:12px;background:rgba(255,255,255,.15);display:flex;align-items:center;justify-content:center;font-size:24px;flex:none}
+  #trackInstr{font-size:16px;font-weight:700;line-height:1.3}
+  #trackInstrDist{opacity:.85;margin-top:2px}
+  .track-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:10px;border-top:1px solid rgba(255,255,255,.2);padding-top:8px;text-align:center}
+  .track-stats b{display:block;font-size:16px}
+  .track-stats span{font-size:11px;opacity:.8}
+  .track-warn{margin-top:8px;background:var(--warn);border-radius:8px;padding:5px 8px;font-size:13px;font-weight:600;text-align:center}
+
+  /* ---------- Leaflet custom icons ---------- */
+  .pin{width:30px;height:30px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);display:flex;align-items:center;justify-content:center;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.35)}
+  .pin span{transform:rotate(45deg);color:#fff;font-size:13px;font-weight:800}
+  .pin-start{background:var(--success)}
+  .pin-dest{background:var(--danger)}
+  .user-dot{width:20px;height:20px;border-radius:50%;background:#1a73e8;border:3px solid #fff;box-shadow:0 0 6px rgba(0,0,0,.4);position:relative}
+  .user-dot .pulse{position:absolute;inset:-9px;border-radius:50%;background:rgba(26,115,232,.35);animation:pulse 2s ease-out infinite}
+  @keyframes pulse{0%{transform:scale(.4);opacity:1}100%{transform:scale(1.6);opacity:0}}
+  .step-pop{font-size:13px;line-height:1.4}
+
+  /* ---------- Bottom bar ---------- */
+  #bottomBar{
+    position:fixed;left:0;right:0;bottom:0;z-index:1200;background:#fff;border-top:1px solid var(--border);
+    height:calc(var(--bar-h) + env(safe-area-inset-bottom, 0px));padding-bottom:env(safe-area-inset-bottom, 0px);
+    display:grid;grid-template-columns:repeat(4,1fr);box-shadow:0 -2px 10px rgba(0,30,60,.08);
+  }
+  #bottomBar button{border:none;background:none;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;color:var(--primary);font-size:12px;font-weight:600}
+  #bottomBar button .ico{font-size:20px}
+  #bottomBar button:active{background:#eef3f8}
+  #bottomBar button.on{color:#fff;background:var(--success)}
+
+  /* ---------- Toast ---------- */
+  #toast{
+    position:fixed;left:50%;transform:translateX(-50%) translateY(20px);bottom:calc(var(--bar-h) + 16px + env(safe-area-inset-bottom, 0px));
+    z-index:3000;background:#26323f;color:#fff;padding:10px 16px;border-radius:12px;font-size:14px;max-width:min(92vw,480px);
+    box-shadow:0 6px 18px rgba(0,0,0,.25);opacity:0;pointer-events:none;transition:opacity .25s, transform .25s;line-height:1.5;text-align:center;
+  }
+  #toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+  #toast.error{background:var(--danger)}
+  #toast.success{background:var(--success)}
+  #toast.warn{background:var(--warn)}
+
+  #fatal{position:fixed;inset:0;z-index:5000;background:var(--bg);display:flex;align-items:center;justify-content:center;padding:24px;text-align:center;font-size:15px;line-height:1.7}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>🧭 GPS 路線規劃</h1>
+  <div class="gps-status" id="gpsStatus"><span class="dot" id="gpsDot"></span><span id="gpsText">準備定位…</span></div>
+</header>
+
+<main>
+  <!-- ===== 左側／下方資訊面板 ===== -->
+  <aside id="panel">
+    <section class="card" id="planCard">
+      <div class="card-title">🗺️ 規劃路線</div>
+
+      <div class="field">
+        <span class="pin-dot start" title="起點"></span>
+        <div class="ac-wrap">
+          <input id="startInput" type="text" placeholder="起點：輸入地址／地點或在地圖點選" autocomplete="off" enterkeyhint="search" aria-label="起點">
+          <ul id="startList" class="ac-list" role="listbox"></ul>
+        </div>
+        <button class="icon-btn" id="useGpsBtn" title="使用我的目前位置" aria-label="使用我的目前位置">◎</button>
+      </div>
+
+      <div class="row-between">
+        <div class="quick">預設起點：
+          <button class="chip" data-preset="central">中環</button>
+          <button class="chip" data-preset="fanling">粉嶺</button>
+        </div>
+        <button class="link-btn" id="swapBtn" title="對調起點與目的地">⇅ 對調</button>
+      </div>
+
+      <div class="field">
+        <span class="pin-dot dest" title="目的地"></span>
+        <div class="ac-wrap">
+          <input id="destInput" type="text" placeholder="目的地：例如 尖沙咀海港城 / Tsim Sha Tsui" autocomplete="off" enterkeyhint="search" aria-label="目的地">
+          <ul id="destList" class="ac-list" role="listbox"></ul>
+        </div>
+        <button class="icon-btn" id="clearDestBtn" title="清除目的地" aria-label="清除目的地">✕</button>
+      </div>
+
+      <div class="modes" role="tablist" aria-label="交通模式">
+        <button class="mode active" data-mode="driving" role="tab" aria-selected="true">🚗<span>駕車</span></button>
+        <button class="mode" data-mode="walking" role="tab" aria-selected="false">🚶<span>步行</span></button>
+        <button class="mode" data-mode="cycling" role="tab" aria-selected="false">🚲<span>單車</span></button>
+      </div>
+
+      <button id="routeBtn" class="primary-btn" disabled>⚡ 計算最快路線</button>
+      <p class="hint">💡 可直接點擊地圖設定<b id="hintTarget">目的地</b>（底部「點擊設定」按鈕可切換起點／終點），亦可拖動地圖上的標記微調位置。</p>
+    </section>
+
+    <section class="card hidden" id="summaryCard">
+      <div class="sum-head">
+        <span class="badge fastest" id="routeBadge">⚡ 最快路線</span>
+        <span class="muted small" id="modeLabel"></span>
+      </div>
+      <div class="stats">
+        <div class="stat"><div class="stat-val" id="sumTime">--</div><div class="stat-lbl">預計耗時</div></div>
+        <div class="stat"><div class="stat-val" id="sumDist">--</div><div class="stat-lbl">總距離</div></div>
+        <div class="stat"><div class="stat-val" id="sumEta">--</div><div class="stat-lbl">預計到達 (ETA)</div></div>
+      </div>
+      <div id="sumNote" class="muted small"></div>
+      <button id="trackBtn2" class="primary-btn outline">🧭 開始即時跟隨</button>
+    </section>
+
+    <section class="card hidden" id="altCard">
+      <div class="card-title">🔀 路線選項 <small class="muted" id="altCount"></small></div>
+      <div class="alt-list" id="altList"></div>
+    </section>
+
+    <section class="card hidden" id="stepsCard">
+      <button class="collapse-head" id="stepsToggle" aria-expanded="false" aria-controls="stepsList">
+        <span>🧭 轉向指引 <small id="stepsCount"></small></span>
+        <span class="chev">▾</span>
+      </button>
+      <ol id="stepsList" class="steps collapsed"></ol>
+    </section>
+
+    <section class="card about">
+      地圖 © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> 貢獻者 ｜
+      搜尋：Nominatim ｜ 路線：OSRM（駕車：router.project-osrm.org；步行／單車：routing.openstreetmap.de）。
+      公共免費服務僅供示範用途，實際路況請以現場交通標誌為準。
+    </section>
+  </aside>
+
+  <!-- ===== 地圖 ===== -->
+  <div id="mapWrap">
+    <div id="map" aria-label="地圖"></div>
+
+    <div id="trackCard" class="track-card hidden" aria-live="polite">
+      <div class="track-next">
+        <span class="track-icon" id="trackIcon">⬆</span>
+        <div>
+          <div id="trackInstr">等待 GPS 訊號…</div>
+          <div id="trackInstrDist" class="small"></div>
+        </div>
+      </div>
+      <div class="track-stats">
+        <div><b id="trackRemain">--</b><span>剩餘距離</span></div>
+        <div><b id="trackRemainTime">--</b><span>剩餘時間</span></div>
+        <div><b id="trackEta">--</b><span>預計到達</span></div>
+      </div>
+      <div id="trackWarn" class="track-warn hidden">⚠ 已偏離路線</div>
+    </div>
+
+    <div class="click-hint" id="clickHint">點擊地圖：設定目的地</div>
+    <button class="map-fab" id="recenterBtn" title="回到我的位置" aria-label="回到我的位置">⌖</button>
+    <div id="mapLoading" class="hidden"><div class="spinner"></div><div id="loadingText">正在計算最快路線…</div></div>
+  </div>
+</main>
+
+<nav id="bottomBar">
+  <button id="locateBtn"><span class="ico">📍</span><span>重新定位</span></button>
+  <button id="clickModeBtn"><span class="ico">🎯</span><span id="clickModeLbl">點擊設終點</span></button>
+  <button id="trackBtn"><span class="ico">🧭</span><span id="trackLbl">即時跟隨</span></button>
+  <button id="clearBtn"><span class="ico">🗑️</span><span>清除</span></button>
+</nav>
+
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+<script>
+(function () {
+  'use strict';
+
+  /* =========================================================
+   * 設定
+   * ========================================================= */
+  const CONFIG = {
+    presets: {
+      central: { lat: 22.2819, lng: 114.1582, label: '預設起點：中環（香港）' },
+      fanling: { lat: 22.4920, lng: 114.1386, label: '預設起點：粉嶺（香港）' }
+    },
+    defaultPreset: 'central',
+    nominatim: 'https://nominatim.openstreetmap.org',
+    // 香港及周邊（深圳、澳門）偏好範圍：minLon,maxLat,maxLon,minLat
+    viewbox: '113.75,22.65,114.50,22.10',
+    lang: 'zh-HK,zh-TW,zh,en',
+    debounceMs: 400,
+    searchTimeout: 10000,
+    routeTimeout: 15000,
+    // 注意：router.project-osrm.org 公共伺服器只提供駕車資料，步行／單車改用 FOSSGIS 的公開 OSRM
+    routers: {
+      driving: [
+        'https://router.project-osrm.org/route/v1/driving',
+        'https://routing.openstreetmap.de/routed-car/route/v1/driving'
+      ],
+      walking: ['https://routing.openstreetmap.de/routed-foot/route/v1/driving'],
+      cycling: ['https://routing.openstreetmap.de/routed-bike/route/v1/driving']
+    },
+    modeLabels: { driving: '🚗 駕車', walking: '🚶 步行', cycling: '🚲 單車' },
+    offRouteMeters: { driving: 80, walking: 40, cycling: 50 },
+    arriveMeters: 30,
+    rerouteCooldownMs: 20000
+  };
+
+  /* =========================================================
+   * 工具函數
+   * ========================================================= */
+  const $ = (id) => document.getElementById(id);
+
+  function escapeHtml(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+
+  function fmtCoord(p) {
+    return Number(p.lat).toFixed(5) + ', ' + Number(p.lng).toFixed(5);
+  }
+
+  function fmtDuration(sec) {
+    const mins = Math.round(sec / 60);
+    if (mins < 1) return '< 1 分鐘';
+    if (mins < 60) return mins + ' 分鐘';
+    const h = Math.floor(mins / 60);
+    const m = mins % 60;
+    return m ? h + ' 小時 ' + m + ' 分' : h + ' 小時';
+  }
+
+  function fmtDistance(m) {
+    if (m < 1000) return Math.max(0, Math.round(m)) + ' 公尺';
+    return (m / 1000).toFixed(m < 10000 ? 2 : 1) + ' 公里';
+  }
+
+  function fmtEta(sec) {
+    const t = new Date(Date.now() + sec * 1000);
+    const s = t.toLocaleTimeString('zh-HK', { hour: '2-digit', minute: '2-digit', hour12: false });
+    const today = new Date();
+    const dayDiff = Math.round((new Date(t.getFullYear(), t.getMonth(), t.getDate()) -
+      new Date(today.getFullYear(), today.getMonth(), today.getDate())) / 86400000);
+    if (dayDiff === 1) return s + '（明天）';
+    if (dayDiff > 1) return s + '（+' + dayDiff + '天）';
+    return s;
+  }
+
+  function haversine(a, b) {
+    const R = 6371008.8;
+    const toRad = Math.PI / 180;
+    const dLat = (b[0] - a[0]) * toRad;
+    const dLng = (b[1] - a[1]) * toRad;
+    const s = Math.sin(dLat / 2) ** 2 +
+      Math.cos(a[0] * toRad) * Math.cos(b[0] * toRad) * Math.sin(dLng / 2) ** 2;
+    return 2 * R * Math.asin(Math.min(1, Math.sqrt(s)));
+  }
+
+  function parseCoord(q) {
+    const m = q.match(/^\s*(-?\d{1,3}(?:\.\d+)?)\s*[,，\s]\s*(-?\d{1,3}(?:\.\d+)?)\s*$/);
+    if (!m) return null;
+    const lat = parseFloat(m[1]);
+    const lng = parseFloat(m[2]);
+    if (Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
+    return { lat: lat, lng: lng };
+  }
+
+  /** fetch JSON，附逾時與可外部中止 */
+  async function fetchJSON(url, opts) {
+    opts = opts || {};
+    const timeout = opts.timeout || 12000;
+    const ctrl = new AbortController();
+    let timedOut = false;
+    const timer = setTimeout(function () { timedOut = true; ctrl.abort(); }, timeout);
+    const onAbort = function () { ctrl.abort(); };
+    if (opts.signal) {
+      if (opts.signal.aborted) ctrl.abort();
+      else opts.signal.addEventListener('abort', onAbort, { once: true });
+    }
+    try {
+      const res = await fetch(url, { signal: ctrl.signal, headers: { 'Accept': 'application/json' } });
+      if (!res.ok) {
+        const err = new Error('HTTP ' + res.status);
+        err.status = res.status;
+        try { err.body = await res.json(); } catch (e) { /* 非 JSON 回應 */ }
+        throw err;
+      }
+      return await res.json();
+    } catch (e) {
+      if (timedOut) { const err = new Error('timeout'); err.code = 'TIMEOUT'; throw err; }
+      if (e.name === 'AbortError') { const err = new Error('aborted'); err.code = 'ABORTED'; throw err; }
+      if (!e.status && !e.code) e.code = 'NETWORK';
+      throw e;
+    } finally {
+      clearTimeout(timer);
+      if (opts.signal) opts.signal.removeEventListener('abort', onAbort);
+    }
+  }
+
+  let toastTimer = null;
+  function toast(msg, type, ms) {
+    const el = $('toast');
+    el.textContent = msg;
+    el.className = 'show' + (type ? ' ' + type : '');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.className = type || ''; }, ms || 3800);
+  }
+
+  function setGpsStatus(kind, text) {
+    $('gpsDot').className = 'dot ' + kind;
+    $('gpsText').textContent = text;
+  }
+
+  function setLoading(on, text) {
+    $('mapLoading').classList.toggle('hidden', !on);
+    if (text) $('loadingText').textContent = text;
+    $('routeBtn').disabled = on || !(state.start && state.dest);
+  }
+
+  /* =========================================================
+   * Leaflet 檢查
+   * ========================================================= */
+  if (typeof L === 'undefined') {
+    const f = document.createElement('div');
+    f.id = 'fatal';
+    f.innerHTML = '⚠️ 無法載入地圖元件（Leaflet）。<br>請檢查網絡連線後重新整理頁面。';
+    document.body.appendChild(f);
+    return;
+  }
+
+  /* =========================================================
+   * 狀態
+   * ========================================================= */
+  const state = {
+    start: null,          // {lat,lng,label,source:'gps'|'default'|'search'|'map'}
+    dest: null,
+    mode: 'driving',
+    routes: [],
+    selected: 0,
+    userPos: null,        // {lat,lng,acc}
+    watchId: null,
+    tracking: false,
+    clickTarget: 'dest',
+    routeReqId: 0,
+    offCount: 0,
+    lastReroute: 0,
+    lastUserPan: 0,
+    wakeLock: null,
+    stepsOpen: false,
+    gpsDenied: false
+  };
+
+  const geoAvailable = ('geolocation' in navigator) && (window.isSecureContext !== false);
+
+  /* =========================================================
+   * 地圖初始化
+   * ========================================================= */
+  const map = L.map('map', { zoomControl: true, attributionControl: true }).setView([22.32, 114.17], 11);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19,
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+  }).addTo(map);
+
+  const routeLayer = L.layerGroup().addTo(map);
+  const markers = { start: null, dest: null, user: null, acc: null };
+
+  function pinIcon(kind) {
+    return L.divIcon({
+      className: '',
+      html: '<div class="pin pin-' + kind + '"><span>' + (kind === 'start' ? '起' : '終') + '</span></div>',
+      iconSize: [30, 40],
+      iconAnchor: [15, 36],
+      popupAnchor: [0, -34]
+    });
+  }
+
+  const userIcon = L.divIcon({
+    className: '',
+    html: '<div class="user-dot"><div class="pulse"></div></div>',
+    iconSize: [20, 20],
+    iconAnchor: [10, 10]
+  });
+
+  map.on('dragstart', function () { state.lastUserPan = Date.now(); });
+
+  /* =========================================================
+   * 起點／終點
+   * ========================================================= */
+  function updateRouteBtn() {
+    $('routeBtn').disabled = !(state.start && state.dest);
+  }
+
+  async function reverseGeocode(lat, lng) {
+    try {
+      const url = CONFIG.nominatim + '/reverse?format=jsonv2&zoom=18&addressdetails=1' +
+        '&lat=' + lat + '&lon=' + lng + '&accept-language=' + encodeURIComponent(CONFIG.lang);
+      const d = await fetchJSON(url, { timeout: 8000 });
+      if (!d || d.error) return null;
+      if (d.name) return d.name;
+      if (d.display_name) return d.display_name.split(',').slice(0, 2).join(',').trim();
+      return null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function setPoint(kind, pt, opts) {
+    opts = opts || {};
+    const autoRoute = opts.route !== false;
+    state[kind] = pt;
+    const input = $(kind + 'Input');
+    input.value = pt.label || fmtCoord(pt);
+
+    const popupHtml = function () {
+      return '<b>' + (kind === 'start' ? '起點' : '目的地') + '</b><br>' + escapeHtml(pt.label || fmtCoord(pt));
+    };
+
+    if (!markers[kind]) {
+      markers[kind] = L.marker([pt.lat, pt.lng], {
+        icon: pinIcon(kind),
+        draggable: true,
+        zIndexOffset: kind === 'dest' ? 600 : 500,
+        keyboard: false
+      }).addTo(map);
+      markers[kind].on('dragend', function (e) {
+        const ll = e.target.getLatLng();
+        setPoint(kind, { lat: ll.lat, lng: ll.lng, label: '📌 ' + fmtCoord(ll), source: 'map' }, { reverse: true });
+      });
+      markers[kind].bindPopup(popupHtml());
+    } else {
+      markers[kind].setLatLng([pt.lat, pt.lng]);
+      markers[kind].setPopupContent(popupHtml());
+    }
+
+    if (opts.reverse) {
+      reverseGeocode(pt.lat, pt.lng).then(function (name) {
+        if (name && state[kind] === pt) {
+          pt.label = name;
+          if (document.activeElement !== input) input.value = name;
+          if (markers[kind]) markers[kind].setPopupContent(popupHtml());
+        }
+      });
+    }
+
+    updateRouteBtn();
+    if (autoRoute && state.start && state.dest) planRoute(opts.planOpts);
+  }
+
+  function removePoint(kind) {
+    state[kind] = null;
+    $(kind + 'Input').value = '';
+    if (markers[kind]) { map.removeLayer(markers[kind]); markers[kind] = null; }
+    updateRouteBtn();
+  }
+
+  function useDefaultStart(presetKey, reason) {
+    const p = CONFIG.presets[presetKey || CONFIG.defaultPreset];
+    setPoint('start', { lat: p.lat, lng: p.lng, label: p.label, source: 'default' }, { route: !!state.dest });
+    if (!state.dest) map.setView([p.lat, p.lng], 14);
+    if (reason) toast(reason + '，已使用' + p.label.replace('預設起點：', '預設起點「') + '」。可於起點欄手動輸入或點擊地圖更改。', 'warn', 6000);
+  }
+
+  /* =========================================================
+   * GPS 定位
+   * ========================================================= */
+  function updateUserMarker(pos) {
+    const ll = [pos.lat, pos.lng];
+    if (!markers.user) {
+      markers.acc = L.circle(ll, {
+        radius: pos.acc, color: '#1a73e8', weight: 1, fillColor: '#1a73e8', fillOpacity: 0.12, interactive: false
+      }).addTo(map);
+      markers.user = L.marker(ll, { icon: userIcon, zIndexOffset: 1000, keyboard: false }).addTo(map);
+      markers.user.bindPopup('');
+    } else {
+      markers.user.setLatLng(ll);
+      markers.acc.setLatLng(ll).setRadius(pos.acc);
+    }
+    markers.user.setPopupContent('<b>我的位置</b><br>' + fmtCoord(pos) + '<br>精準度：±' + Math.round(pos.acc) + ' 公尺');
+  }
+
+  function handlePosition(p, opts) {
+    opts = opts || {};
+    const pos = { lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy || 0 };
+    const firstFix = !state.userPos;
+    state.userPos = pos;
+    state.gpsDenied = false;
+    updateUserMarker(pos);
+    setGpsStatus('ok', 'GPS ±' + Math.round(pos.acc) + 'm');
+
+    // 首次定位或手動重新定位：把起點設為目前位置（除非用戶已手動選定起點）
+    const shouldSetStart = opts.manual || (firstFix && (!state.start || state.start.source === 'default' || state.start.source === 'gps'));
+    if (shouldSetStart) {
+      setPoint('start', { lat: pos.lat, lng: pos.lng, label: '📍 我的位置（±' + Math.round(pos.acc) + 'm）', source: 'gps' },
+        { route: !!state.dest && !state.tracking });
+      if (!state.dest || opts.manual) map.setView([pos.lat, pos.lng], Math.max(map.getZoom(), 16));
+      if (opts.manual) toast('已更新目前位置（精準度 ±' + Math.round(pos.acc) + ' 公尺）', 'success');
+    }
+
+    if (state.tracking) onTrackUpdate();
+  }
+
+  function handleGeoError(err, opts) {
+    opts = opts || {};
+    let msg;
+    switch (err && err.code) {
+      case 1: msg = '您已拒絕定位權限'; state.gpsDenied = true; break;
+      case 2: msg = '無法取得位置訊號'; break;
+      case 3: msg = '定位逾時'; break;
+      default: msg = '定位失敗';
+    }
+    setGpsStatus('err', msg);
+    if (!state.start) {
+      useDefaultStart(CONFIG.defaultPreset, msg);
+    } else if (opts.manual) {
+      toast(msg + '，請檢查瀏覽器定位權限設定。', 'error', 5000);
+    }
+    if (err && err.code === 1) stopWatch();
+  }
+
+  function startWatch() {
+    if (!geoAvailable || state.watchId != null || state.gpsDenied) return;
+    try {
+      state.watchId = navigator.geolocation.watchPosition(
+        function (p) { handlePosition(p); },
+        function (err) {
+          if (err.code === 1) handleGeoError(err);
+          else if (!state.userPos) setGpsStatus('wait', '搜尋 GPS 訊號…');
+        },
+        { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 }
+      );
+    } catch (e) {
+      state.watchId = null;
+    }
+  }
+
+  function stopWatch() {
+    if (state.watchId != null) {
+      try { navigator.geolocation.clearWatch(state.watchId); } catch (e) { /* ignore */ }
+      state.watchId = null;
+    }
+  }
+
+  function locate(manual) {
+    if (!geoAvailable) {
+      const reason = !('geolocation' in navigator) ? '此瀏覽器不支援 GPS 定位' : '非 HTTPS 環境無法使用 GPS 定位';
+      setGpsStatus('err', reason);
+      if (!state.start) useDefaultStart(CONFIG.defaultPreset, reason);
+      else if (manual) toast(reason + '，請手動輸入起點或在地圖上點選。', 'error', 5000);
+      return;
+    }
+    if (manual) state.gpsDenied = false;
+    setGpsStatus('wait', '定位中…');
+    try {
+      navigator.geolocation.getCurrentPosition(
+        function (p) { handlePosition(p, { manual: manual }); startWatch(); },
+        function (err) { handleGeoError(err, { manual: manual }); },
+        { enableHighAccuracy: true, timeout: 12000, maximumAge: manual ? 0 : 30000 }
+      );
+    } catch (e) {
+      handleGeoError(null, { manual: manual });
+    }
+  }
+
+  /* =========================================================
+   * 搜尋自動補全（Nominatim + Debounce）
+   * ========================================================= */
+  function placeIcon(r) {
+    const c = r.category || r.class || '';
+    const t = r.type || '';
+    if (t === 'station' || t === 'subway' || c === 'railway') return '🚇';
+    if (c === 'aeroway') return '✈️';
+    if (c === 'highway') return '🛣️';
+    if (c === 'amenity' && /restaurant|cafe|fast_food/.test(t)) return '🍴';
+    if (c === 'amenity' && /hospital|clinic/.test(t)) return '🏥';
+    if (c === 'amenity' && /school|university|college/.test(t)) return '🏫';
+    if (c === 'shop') return '🛍️';
+    if (c === 'tourism') return '📸';
+    if (c === 'leisure' || c === 'natural') return '🌳';
+    if (c === 'building') return '🏢';
+    if (c === 'place' || c === 'boundary') return '🏙️';
+    return '📍';
+  }
+
+  async function searchPlaces(q, signal) {
+    const base = CONFIG.nominatim + '/search?format=jsonv2&addressdetails=1&limit=8' +
+      '&accept-language=' + encodeURIComponent(CONFIG.lang) +
+      '&viewbox=' + CONFIG.viewbox + '&bounded=0&q=' + encodeURIComponent(q);
+    // 第一輪：優先香港／澳門
+    let results = await fetchJSON(base + '&countrycodes=hk,mo', { timeout: CONFIG.searchTimeout, signal: signal });
+    if (!Array.isArray(results)) results = [];
+    // 結果太少時擴大至全球（仍以香港範圍偏好排序）
+    if (results.length < 3) {
+      const more = await fetchJSON(base, { timeout: CONFIG.searchTimeout, signal: signal });
+      if (Array.isArray(more)) {
+        const seen = new Set(results.map(function (r) { return r.place_id; }));
+        more.forEach(function (r) { if (!seen.has(r.place_id)) results.push(r); });
+      }
+    }
+    return results.slice(0, 10);
+  }
+
+  function setupAutocomplete(kind) {
+    const input = $(kind + 'Input');
+    const list = $(kind + 'List');
+    let timer = null;
+    let ctrl = null;
+    let items = [];
+    let active = -1;
+
+    function hide() { list.classList.remove('show'); active = -1; }
+    function showMsg(html) {
+      items = [];
+      list.innerHTML = '<li class="msg">' + html + '</li>';
+      list.classList.add('show');
+    }
+    function highlight() {
+      Array.prototype.forEach.call(list.children, function (li, i) { li.classList.toggle('active', i === active); });
+      const el = list.children[active];
+      if (el && el.scrollIntoView) el.scrollIntoView({ block: 'nearest' });
+    }
+    function render(arr) {
+      items = arr;
+      active = -1;
+      list.innerHTML = arr.map(function (it, i) {
+        return '<li role="option" data-i="' + i + '"><span class="ac-ico">' + it.icon + '</span><div style="min-width:0">' +
+          '<div class="ac-title">' + escapeHtml(it.title) + '</div>' +
+          (it.sub ? '<div class="ac-sub">' + escapeHtml(it.sub) + '</div>' : '') + '</div></li>';
+      }).join('');
+      list.classList.add('show');
+    }
+    function choose(i) {
+      const it = items[i];
+      if (!it) return;
+      hide();
+      input.blur();
+      setPoint(kind, { lat: it.lat, lng: it.lng, label: it.title, source: 'search' },
+        { reverse: !!it.isCoord });
+      if (!(state.start && state.dest)) map.setView([it.lat, it.lng], 16);
+      if (kind === 'start' && state.tracking) stopTracking();
+    }
+
+    async function doSearch(q) {
+      if (ctrl) ctrl.abort();
+      ctrl = new AbortController();
+      const myCtrl = ctrl;
+      try {
+        const results = await searchPlaces(q, myCtrl.signal);
+        if (myCtrl !== ctrl || input.value.trim() !== q) return;
+        if (!results.length) {
+          showMsg('😕 找不到「' + escapeHtml(q) + '」相關地點<br>請嘗試其他關鍵字、加上地區名稱，或直接在地圖上點選');
+          return;
+        }
+        render(results.map(function (r) {
+          const parts = (r.display_name || '').split(',').map(function (s) { return s.trim(); });
+          const title = r.name || parts[0] || '未命名地點';
+          const sub = parts.filter(function (s) { return s && s !== title; }).join(', ');
+          return { title: title, sub: sub, lat: parseFloat(r.lat), lng: parseFloat(r.lon), icon: placeIcon(r) };
+        }));
+      } catch (e) {
+        if (e.code === 'ABORTED') return;
+        if (e.code === 'TIMEOUT') showMsg('⏱️ 搜尋逾時，請稍後再試');
+        else if (e.status === 429) showMsg('⚠️ 搜尋過於頻繁，請稍候數秒再試');
+        else showMsg('⚠️ 無法連線至搜尋服務，請檢查網絡連線');
+      }
+    }
+
+    input.addEventListener('input', function () {
+      clearTimeout(timer);
+      if (ctrl) { ctrl.abort(); ctrl = null; }
+      const q = input.value.trim();
+      if (q.length < 2) { hide(); return; }
+      const c = parseCoord(q);
+      if (c) {
+        render([{ title: '座標 ' + fmtCoord(c), sub: '直接使用此經緯度', lat: c.lat, lng: c.lng, icon: '🎯', isCoord: true }]);
+        return;
+      }
+      showMsg('<span class="spinner" style="width:18px;height:18px;border-width:3px;display:inline-block;vertical-align:middle"></span>&nbsp; 搜尋中…');
+      timer = setTimeout(function () { doSearch(q); }, CONFIG.debounceMs);
+    });
+
+    input.addEventListener('keydown', function (e) {
+      if (!list.classList.contains('show') || !items.length) {
+        if (e.key === 'Escape') hide();
+        return;
+      }
+      if (e.key === 'ArrowDown') { e.preventDefault(); active = (active + 1) % items.length; highlight(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); active = (active - 1 + items.length) % items.length; highlight(); }
+      else if (e.key === 'Enter') { e.preventDefault(); choose(active >= 0 ? active : 0); }
+      else if (e.key === 'Escape') { hide(); }
+    });
+
+    input.addEventListener('focus', function () { if (input.value) input.select(); });
+    input.addEventListener('blur', function () {
+      setTimeout(function () {
+        hide();
+        // 若用戶清空輸入框後離開，恢復目前的地點名稱
+        if (!input.value.trim() && state[kind]) input.value = state[kind].label || fmtCoord(state[kind]);
+      }, 200);
+    });
+
+    // 使用 mousedown/touch 避免 blur 先觸發
+    list.addEventListener('mousedown', function (e) {
+      const li = e.target.closest('li[data-i]');
+      if (!li) return;
+      e.preventDefault();
+      choose(parseInt(li.dataset.i, 10));
+    });
+  }
+
+  /* =========================================================
+   * 路線規劃（OSRM）
+   * ========================================================= */
+  function routeErrorMessage(err) {
+    const code = err && (err.osrmCode || err.code);
+    switch (code) {
+      case 'NoRoute':
+        return '🚫 無法規劃路線：起點與終點之間找不到可通行的道路（可能需要跨海、位於不同島嶼或沒有道路連接）。請嘗試其他交通模式或調整地點。';
+      case 'NoSegment':
+        return '📍 起點或終點附近找不到道路，請把標記拖近道路後再試。';
+      case 'TooBig':
+        return '📏 距離過遠，超出免費路線服務的計算範圍。';
+      case 'InvalidValue':
+      case 'InvalidQuery':
+      case 'InvalidUrl':
+        return '⚠️ 路線請求參數無效，請重新設定起點及目的地。';
+      case 'TIMEOUT':
+        return '⏱️ 路線服務回應逾時，請稍後再試。';
+      case 'NETWORK':
+        return '📡 無法連線至路線服務，請檢查網絡連線後再試。';
+      default:
+        if (err && err.status === 429) return '⚠️ 請求過於頻繁，請稍候再試。';
+        if (err && err.status >= 500) return '🛠️ 路線服務暫時無法使用，請稍後再試。';
+        return '⚠️ 規劃路線失敗' + (err && err.message ? '（' + err.message + '）' : '') + '，請稍後再試。';
+    }
+  }
+
+  function stepText(st) {
+    const MOD = {
+      'uturn': '掉頭', 'sharp right': '急右轉', 'right': '右轉', 'slight right': '稍向右轉',
+      'straight': '直行', 'slight left': '稍向左轉', 'left': '左轉', 'sharp left': '急左轉'
+    };
+    const dirs = ['北', '東北', '東', '東南', '南', '西南', '西', '西北'];
+    const m = st.maneuver || {};
+    const type = m.type;
+    const mod = m.modifier;
+    const road = st.name || st.ref || '';
+    const turn = MOD[mod] || '';
+    const into = road ? '，進入' + road : '';
+    const along = road ? '，沿' + road : '';
+    const side = mod && mod.indexOf('left') >= 0 ? '靠左' : (mod && mod.indexOf('right') >= 0 ? '靠右' : '直行');
+
+    switch (type) {
+      case 'depart':
+        return '出發，向' + dirs[Math.round((m.bearing_after || 0) / 45) % 8] + '方前進' + along;
+      case 'arrive':
+        if (mod === 'left') return '到達目的地（在左側）';
+        if (mod === 'right') return '到達目的地（在右側）';
+        return '到達目的地';
+      case 'turn':
+        return (turn || '轉彎') + into;
+      case 'new name':
+        return '繼續前進' + (road ? '，道路名稱變為' + road : '');
+      case 'continue':
+        return ((!mod || mod === 'straight') ? '繼續直行' : '繼續' + turn) + along;
+      case 'merge':
+        return side + '匯入' + (road || '道路');
+      case 'on ramp':
+        return (turn && mod !== 'straight' ? turn + '，' : '') + '駛入匝道' + (road ? '前往' + road : '');
+      case 'off ramp':
+        return (turn && mod !== 'straight' ? turn + '，' : '') + '駛出匝道' + into;
+      case 'fork':
+        return '在分岔路口' + side + into;
+      case 'end of road':
+        return '道路盡頭' + (turn || '轉彎') + into;
+      case 'roundabout':
+      case 'rotary':
+        return '進入' + (st.rotary_name ? '「' + st.rotary_name + '」' : '') + '迴旋處' +
+          (m.exit ? '，於第 ' + m.exit + ' 個出口駛出' : '') + into;
+      case 'roundabout turn':
+        return '在迴旋處' + (turn || '轉彎') + into;
+      case 'exit roundabout':
+      case 'exit rotary':
+        return '駛出迴旋處' + into;
+      case 'use lane':
+        return (turn || '直行') + '（請使用正確行車線）' + along;
+      case 'notification':
+      default:
+        return (turn || '繼續前進') + along;
+    }
+  }
+
+  function stepIcon(st) {
+    const ICON = {
+      'uturn': '↶', 'sharp right': '↘', 'right': '➡', 'slight right': '↗',
+      'straight': '⬆', 'slight left': '↖', 'left': '⬅', 'sharp left': '↙'
+    };
+    const m = st.maneuver || {};
+    if (m.type === 'depart') return '🚩';
+    if (m.type === 'arrive') return '🏁';
+    if (m.type === 'roundabout' || m.type === 'rotary' || m.type === 'roundabout turn') return '⟳';
+    return ICON[m.modifier] || '⬆';
+  }
+
+  function prepareRoute(r) {
+    r.latlngs = r.geometry.coordinates.map(function (c) { return [c[1], c[0]]; });
+    r.cum = [0];
+    for (let i = 1; i < r.latlngs.length; i++) r.cum.push(r.cum[i - 1] + haversine(r.latlngs[i - 1], r.latlngs[i]));
+    r.total = r.cum[r.cum.length - 1] || r.distance;
+    r.steps = [];
+    r.legs.forEach(function (leg) { leg.steps.forEach(function (s) { r.steps.push(s); }); });
+    const sumStep = r.steps.reduce(function (a, s) { return a + s.distance; }, 0) || 1;
+    const scale = r.total / sumStep;
+    let acc = 0;
+    r.stepStart = r.steps.map(function (s) { const v = acc; acc += s.distance * scale; return v; });
+    return r;
+  }
+
+  async function planRoute(opts) {
+    opts = opts || {};
+    if (!state.start) { toast('請先設定起點', 'warn'); return; }
+    if (!state.dest) { toast('請先設定目的地', 'warn'); $('destInput').focus(); return; }
+    if (haversine([state.start.lat, state.start.lng], [state.dest.lat, state.dest.lng]) < 10) {
+      toast('起點與目的地太接近，請重新選擇', 'warn');
+      return;
+    }
+
+    const reqId = ++state.routeReqId;
+    setLoading(true, opts.silent ? '正在重新規劃路線…' : '正在計算最快路線…');
+
+    const s = state.start;
+    const d = state.dest;
+    const coords = s.lng.toFixed(6) + ',' + s.lat.toFixed(6) + ';' + d.lng.toFixed(6) + ',' + d.lat.toFixed(6);
+    const qs = '?overview=full&geometries=geojson&steps=true&alternatives=true';
+    const mode = state.mode;
+
+    let data = null;
+    let lastErr = null;
+    const fatalCodes = ['NoRoute', 'NoSegment', 'TooBig', 'InvalidValue', 'InvalidQuery', 'InvalidUrl'];
+
+    for (const base of CONFIG.routers[mode]) {
+      try {
+        const res = await fetchJSON(base + '/' + coords + qs, { timeout: CONFIG.routeTimeout });
+        if (res && res.code === 'Ok' && Array.isArray(res.routes) && res.routes.length) { data = res; break; }
+        lastErr = { osrmCode: (res && res.code) || 'NoRoute', message: res && res.message };
+        if (fatalCodes.indexOf(lastErr.osrmCode) >= 0) break;
+      } catch (e) {
+        if (e.body && e.body.code) {
+          lastErr = { osrmCode: e.body.code, message: e.body.message, status: e.status };
+          if (fatalCodes.indexOf(e.body.code) >= 0) break;
+        } else {
+          lastErr = e;
+        }
+      }
+    }
+
+    if (reqId !== state.routeReqId) return; // 已有較新的請求
+    setLoading(false);
+
+    if (!data) {
+      clearRoutes();
+      toast(routeErrorMessage(lastErr), 'error', 7000);
+      return;
+    }
+
+    // 依耗時排序，第一條即為最快路線
+    const routes = data.routes.slice().sort(function (a, b) { return a.duration - b.duration; }).map(prepareRoute);
+    state.routes = routes;
+    state.selected = 0;
+    state.offCount = 0;
+
+    drawRoutes();
+    renderAll();
+
+    if (!opts.noFit) {
+      const b = L.latLngBounds([]);
+      routes.forEach(function (r) { b.extend(L.latLngBounds(r.latlngs)); });
+      b.extend([s.lat, s.lng]).extend([d.lat, d.lng]);
+      map.fitBounds(b, { padding: [40, 40], maxZoom: 17 });
+    }
+
+    // 起終點離道路太遠的提示
+    const far = (data.waypoints || []).map(function (w) { return w.distance || 0; });
+    if (far.some(function (x) { return x > 300; })) {
+      toast('ℹ️ 起點或終點距離最近道路約 ' + fmtDistance(Math.max.apply(null, far)) + '，路線已自動接駁至最近道路。', 'warn', 6000);
+    } else if (!opts.silent) {
+      toast('✅ 已找到 ' + routes.length + ' 條路線，最快約 ' + fmtDuration(routes[0].duration), 'success');
+    }
+
+    if (window.matchMedia('(max-width: 899px)').matches && !opts.silent) {
+      $('summaryCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    if (state.tracking) onTrackUpdate();
+  }
+
+  function clearRoutes() {
+    routeLayer.clearLayers();
+    state.routes = [];
+    state.selected = 0;
+    ['summaryCard', 'altCard', 'stepsCard'].forEach(function (id) { $(id).classList.add('hidden'); });
+  }
+
+  function drawRoutes() {
+    routeLayer.clearLayers();
+    const routes = state.routes;
+    if (!routes.length) return;
+    const fastest = routes[0];
+
+    // 先畫備選路線（淺灰虛線）
+    let selectedAltLine = null;
+    for (let i = routes.length - 1; i >= 1; i--) {
+      const r = routes[i];
+      const sel = i === state.selected;
+      const line = L.polyline(r.latlngs, {
+        color: sel ? '#7b8794' : '#a7b1bc',
+        weight: sel ? 7 : 5,
+        opacity: sel ? 0.95 : 0.85,
+        dashArray: '10 10',
+        lineCap: 'round'
+      }).addTo(routeLayer);
+      line.bindTooltip('備選路線 ' + i + '：' + fmtDuration(r.duration) + '（慢 ' + fmtDuration(r.duration - fastest.duration) + '）', { sticky: true });
+      line.on('click', (function (idx) { return function (e) { L.DomEvent.stopPropagation(e); selectRoute(idx); }; })(i));
+      if (sel) selectedAltLine = line;
+    }
+
+    // 最快路線：白色描邊 + 深藍實線
+    L.polyline(fastest.latlngs, { color: '#ffffff', weight: 11, opacity: 0.9, lineCap: 'round', lineJoin: 'round', interactive: false }).addTo(routeLayer);
+    const main = L.polyline(fastest.latlngs, {
+      color: '#0b3d91',
+      weight: state.selected === 0 ? 7 : 6,
+      opacity: 1,
+      lineCap: 'round',
+      lineJoin: 'round'
+    }).addTo(routeLayer);
+    main.bindTooltip('⚡ 最快路線：' + fmtDuration(fastest.duration) + ' · ' + fmtDistance(fastest.distance), { sticky: true });
+    main.on('click', function (e) { L.DomEvent.stopPropagation(e); selectRoute(0); });
+
+    // 若選中備選路線，把它置頂以便查看
+    if (selectedAltLine) selectedAltLine.bringToFront();
+  }
+
+  function selectRoute(i) {
+    if (i === state.selected || !state.routes[i]) return;
+    state.selected = i;
+    state.offCount = 0;
+    drawRoutes();
+    renderAll();
+    if (state.tracking) onTrackUpdate();
+  }
+
+  /* =========================================================
+   * 資訊渲染
+   * ========================================================= */
+  function renderAll() {
+    renderSummary();
+    renderAlternatives();
+    renderSteps();
+  }
+
+  function renderSummary() {
+    const r = state.routes[state.selected];
+    if (!r) return;
+    const fastest = state.routes[0];
+    $('summaryCard').classList.remove('hidden');
+    const badge = $('routeBadge');
+    if (state.selected === 0) {
+      badge.className = 'badge fastest';
+      badge.textContent = '⚡ 最快路線';
+    } else {
+      badge.className = 'badge alt';
+      badge.textContent = '🔀 備選路線 ' + state.selected;
+    }
+    $('modeLabel').textContent = CONFIG.modeLabels[state.mode];
+    $('sumTime').textContent = fmtDuration(r.duration);
+    $('sumDist').textContent = fmtDistance(r.distance);
+    $('sumEta').textContent = fmtEta(r.duration);
+
+    const notes = [];
+    notes.push('經由：' + (r.legs[0] && r.legs[0].summary ? r.legs[0].summary : '（主要道路）'));
+    if (state.selected > 0) notes.push('比最快路線慢約 ' + fmtDuration(r.duration - fastest.duration));
+    if (state.routes.length === 1) notes.push('此行程未有其他備選路線');
+    if (state.mode === 'driving') notes.push('耗時按一般路況估算，未計即時交通擠塞');
+    $('sumNote').textContent = notes.join(' ｜ ');
+  }
+
+  function renderAlternatives() {
+    const card = $('altCard');
+    const list = $('altList');
+    if (state.routes.length < 2) { card.classList.add('hidden'); return; }
+    card.classList.remove('hidden');
+    $('altCount').textContent = '（共 ' + state.routes.length + ' 條）';
+    const fastest = state.routes[0];
+    list.innerHTML = state.routes.map(function (r, i) {
+      return '<button class="alt-item' + (i === state.selected ? ' selected' : '') + '" data-i="' + i + '">' +
+        '<span class="alt-swatch' + (i === 0 ? '' : ' dashed') + '"></span>' +
+        '<span class="alt-main"><div class="alt-time">' + fmtDuration(r.duration) + ' <small class="muted">· ' + fmtDistance(r.distance) + '</small></div>' +
+        '<div class="alt-sub">' + escapeHtml(r.legs[0] && r.legs[0].summary ? '經 ' + r.legs[0].summary : '路線 ' + (i + 1)) +
+        (i > 0 ? ' ｜ +' + fmtDuration(r.duration - fastest.duration) : '') + '</div></span>' +
+        (i === 0 ? '<span class="badge fastest">⚡ 最快</span>' : '<span class="badge alt">備選</span>') +
+        '</button>';
+    }).join('');
+  }
+
+  function renderSteps() {
+    const r = state.routes[state.selected];
+    if (!r) return;
+    $('stepsCard').classList.remove('hidden');
+    $('stepsCount').textContent = '（' + r.steps.length + ' 步）';
+    $('stepsList').innerHTML = r.steps.map(function (st, i) {
+      return '<li data-i="' + i + '"><span class="step-ico">' + stepIcon(st) + '</span>' +
+        '<span class="step-txt">' + escapeHtml(stepText(st)) + '</span>' +
+        '<span class="step-dist">' + (st.distance > 0 ? fmtDistance(st.distance) : '') + '</span></li>';
+    }).join('');
+    setStepsOpen(state.stepsOpen);
+  }
+
+  function setStepsOpen(open) {
+    state.stepsOpen = open;
+    $('stepsToggle').setAttribute('aria-expanded', open ? 'true' : 'false');
+    $('stepsList').classList.toggle('collapsed', !open);
+  }
+
+  let stepPopup = null;
+  function focusStep(i) {
+    const r = state.routes[state.selected];
+    if (!r || !r.steps[i]) return;
+    const st = r.steps[i];
+    const loc = st.maneuver.location;
+    const ll = [loc[1], loc[0]];
+    state.lastUserPan = Date.now();
+    map.setView(ll, Math.max(map.getZoom(), 17));
+    if (stepPopup) map.closePopup(stepPopup);
+    stepPopup = L.popup({ offset: [0, -4] })
+      .setLatLng(ll)
+      .setContent('<div class="step-pop"><b>第 ' + (i + 1) + ' 步</b><br>' + stepIcon(st) + ' ' + escapeHtml(stepText(st)) +
+        (st.distance > 0 ? '<br><span class="muted">然後行駛 ' + fmtDistance(st.distance) + '</span>' : '') + '</div>')
+      .openOn(map);
+    if (window.matchMedia('(max-width: 899px)').matches) $('mapWrap').scrollIntoView({ behavior: 'smooth' });
+  }
+
+  /* =========================================================
+   * 即時跟隨模式（Live Tracking）
+   * ========================================================= */
+  function locateOnRoute(r, p) {
+    const lat0 = p.lat * Math.PI / 180;
+    const kx = 111320 * Math.cos(lat0);
+    const ky = 110540;
+    let best = { dist: Infinity, along: 0, idx: 0 };
+    const pts = r.latlngs;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const ax = (pts[i][1] - p.lng) * kx, ay = (pts[i][0] - p.lat) * ky;
+      const bx = (pts[i + 1][1] - p.lng) * kx, by = (pts[i + 1][0] - p.lat) * ky;
+      const dx = bx - ax, dy = by - ay;
+      const len2 = dx * dx + dy * dy;
+      let t = len2 ? -(ax * dx + ay * dy) / len2 : 0;
+      t = Math.max(0, Math.min(1, t));
+      const px = ax + t * dx, py = ay + t * dy;
+      const dd = Math.sqrt(px * px + py * py);
+      if (dd < best.dist) best = { dist: dd, idx: i, along: r.cum[i] + t * (r.cum[i + 1] - r.cum[i]) };
+    }
+    return best;
+  }
+
+  function onTrackUpdate() {
+    if (!state.tracking) return;
+    const r = state.routes[state.selected];
+    const p = state.userPos;
+    if (!r) return;
+    if (!p) { $('trackInstr').textContent = '等待 GPS 訊號…'; return; }
+
+    const loc = locateOnRoute(r, p);
+    const remain = Math.max(0, r.total - loc.along);
+    const remainSec = r.duration * (r.total ? remain / r.total : 0);
+    const toDest = haversine([p.lat, p.lng], [state.dest.lat, state.dest.lng]);
+
+    // 下一個轉向
+    let next = r.steps.length - 1;
+    for (let i = 0; i < r.steps.length; i++) {
+      if (r.stepStart[i] > loc.along + 5) { next = i; break; }
+    }
+    const nextStep = r.steps[next];
+    const distToNext = Math.max(0, r.stepStart[next] - loc.along);
+
+    $('trackIcon').textContent = stepIcon(nextStep);
+    $('trackInstr').textContent = stepText(nextStep);
+    $('trackInstrDist').textContent = nextStep.maneuver.type === 'arrive' ? '距離目的地 ' + fmtDistance(remain) : distToNext > 0 ? fmtDistance(distToNext) + ' 後' : '現在';
+    $('trackRemain').textContent = fmtDistance(remain);
+    $('trackRemainTime').textContent = fmtDuration(remainSec);
+    $('trackEta').textContent = fmtEta(remainSec);
+
+    Array.prototype.forEach.call($('stepsList').children, function (li, i) { li.classList.toggle('current', i === next); });
+
+    // 跟隨地圖（用戶手動拖動地圖後暫停 8 秒）
+    if (Date.now() - state.lastUserPan > 8000) {
+      map.setView([p.lat, p.lng], Math.max(map.getZoom(), 17), { animate: true });
+    }
+
+    // 到達判斷
+    if (remain < CONFIG.arriveMeters || toDest < CONFIG.arriveMeters) {
+      toast('🏁 已到達目的地！', 'success', 5000);
+      stopTracking();
+      return;
+    }
+
+    // 偏離路線判斷與自動重新規劃
+    const threshold = Math.max(CONFIG.offRouteMeters[state.mode], Math.min(p.acc || 0, 100));
+    if (loc.dist > threshold) {
+      state.offCount++;
+      $('trackWarn').classList.remove('hidden');
+      $('trackWarn').textContent = '⚠ 已偏離路線約 ' + fmtDistance(loc.dist);
+      if (state.offCount >= 3 && Date.now() - state.lastReroute > CONFIG.rerouteCooldownMs) {
+        state.lastReroute = Date.now();
+        state.offCount = 0;
+        $('trackWarn').textContent = '🔄 已偏離路線，正在重新規劃…';
+        setPoint('start', { lat: p.lat, lng: p.lng, label: '📍 我的位置', source: 'gps' },
+          { route: true, planOpts: { silent: true, noFit: true } });
+      }
+    } else {
+      state.offCount = 0;
+      $('trackWarn').classList.add('hidden');
+    }
+  }
+
+  async function requestWakeLock() {
+    try {
+      if ('wakeLock' in navigator && !state.wakeLock) {
+        state.wakeLock = await navigator.wakeLock.request('screen');
+        state.wakeLock.addEventListener('release', function () { state.wakeLock = null; });
+      }
+    } catch (e) { /* 不支援或被拒絕時忽略 */ }
+  }
+
+  function releaseWakeLock() {
+    try { if (state.wakeLock) state.wakeLock.release(); } catch (e) { /* ignore */ }
+    state.wakeLock = null;
+  }
+
+  function updateTrackUI() {
+    const on = state.tracking;
+    $('trackBtn').classList.toggle('on', on);
+    $('trackLbl').textContent = on ? '停止跟隨' : '即時跟隨';
+    $('trackBtn2').classList.toggle('on', on);
+    $('trackBtn2').textContent = on ? '⏹ 停止即時跟隨' : '🧭 開始即時跟隨';
+    $('trackCard').classList.toggle('hidden', !on);
+    if (!on) {
+      $('trackWarn').classList.add('hidden');
+      Array.prototype.forEach.call($('stepsList').children, function (li) { li.classList.remove('current'); });
+    }
+  }
+
+  function startTracking() {
+    if (!state.routes.length) { toast('請先規劃路線，再開啟即時跟隨', 'warn'); return; }
+    if (!geoAvailable) { toast('目前環境無法使用 GPS（需 HTTPS 及定位權限），無法啟用即時跟隨', 'error', 5000); return; }
+    if (state.gpsDenied) { toast('定位權限已被拒絕，請於瀏覽器設定中允許定位後再試', 'error', 5000); return; }
+    state.tracking = true;
+    state.offCount = 0;
+    state.lastUserPan = 0;
+    startWatch();
+    requestWakeLock();
+    updateTrackUI();
+    if (state.userPos) {
+      const d = haversine([state.userPos.lat, state.userPos.lng], [state.start.lat, state.start.lng]);
+      if (d > 300) toast('提示：您目前距離起點約 ' + fmtDistance(d) + '，偏離時會自動由目前位置重新規劃', 'warn', 5000);
+      else toast('🧭 已開啟即時跟隨模式', 'success');
+      onTrackUpdate();
+    } else {
+      toast('🧭 已開啟即時跟隨，正在等待 GPS 訊號…');
+      locate(false);
+    }
+  }
+
+  function stopTracking() {
+    state.tracking = false;
+    releaseWakeLock();
+    updateTrackUI();
+  }
+
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible' && state.tracking) requestWakeLock();
+  });
+
+  /* =========================================================
+   * 事件綁定
+   * ========================================================= */
+  setupAutocomplete('start');
+  setupAutocomplete('dest');
+
+  map.on('click', function (e) {
+    const kind = state.clickTarget;
+    const ll = e.latlng;
+    if (kind === 'start' && state.tracking) stopTracking();
+    setPoint(kind, { lat: ll.lat, lng: ll.lng, label: '📌 ' + fmtCoord(ll), source: 'map' }, { reverse: true });
+    toast(kind === 'dest' ? '已設定目的地' : '已設定起點');
+  });
+
+  document.querySelectorAll('.mode').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      if (btn.dataset.mode === state.mode) return;
+      state.mode = btn.dataset.mode;
+      document.querySelectorAll('.mode').forEach(function (b) {
+        const on = b === btn;
+        b.classList.toggle('active', on);
+        b.setAttribute('aria-selected', on ? 'true' : 'false');
+      });
+      if (state.start && state.dest) planRoute();
+    });
+  });
+
+  document.querySelectorAll('[data-preset]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      if (state.tracking) stopTracking();
+      const p = CONFIG.presets[btn.dataset.preset];
+      setPoint('start', { lat: p.lat, lng: p.lng, label: p.label, source: 'default' });
+      if (!state.dest) map.setView([p.lat, p.lng], 15);
+    });
+  });
+
+  $('routeBtn').addEventListener('click', function () { planRoute(); });
+
+  $('useGpsBtn').addEventListener('click', function () { locate(true); });
+  $('locateBtn').addEventListener('click', function () { locate(true); });
+
+  $('recenterBtn').addEventListener('click', function () {
+    if (state.userPos) {
+      state.lastUserPan = 0;
+      map.setView([state.userPos.lat, state.userPos.lng], Math.max(map.getZoom(), 16));
+    } else {
+      locate(true);
+    }
+  });
+
+  $('swapBtn').addEventListener('click', function () {
+    if (!state.start && !state.dest) return;
+    if (state.tracking) stopTracking();
+    const s = state.start;
+    const d = state.dest;
+    if (d) setPoint('start', Object.assign({}, d, { source: d.source === 'gps' ? 'gps' : 'search' }), { route: false });
+    else removePoint('start');
+    if (s) setPoint('dest', Object.assign({}, s), { route: false });
+    else removePoint('dest');
+    if (state.start && state.dest) planRoute();
+    else clearRoutes();
+  });
+
+  $('clearDestBtn').addEventListener('click', function () {
+    if (state.tracking) stopTracking();
+    removePoint('dest');
+    clearRoutes();
+    $('destInput').focus();
+  });
+
+  $('clickModeBtn').addEventListener('click', function () {
+    state.clickTarget = state.clickTarget === 'dest' ? 'start' : 'dest';
+    const isDest = state.clickTarget === 'dest';
+    $('clickModeLbl').textContent = isDest ? '點擊設終點' : '點擊設起點';
+    $('clickHint').textContent = '點擊地圖：設定' + (isDest ? '目的地' : '起點');
+    $('hintTarget').textContent = isDest ? '目的地' : '起點';
+    toast('地圖點擊模式：設定' + (isDest ? '目的地 🔴' : '起點 🟢'));
+  });
+
+  $('trackBtn').addEventListener('click', function () { state.tracking ? stopTracking() : startTracking(); });
+  $('trackBtn2').addEventListener('click', function () { state.tracking ? stopTracking() : startTracking(); });
+
+  $('clearBtn').addEventListener('click', function () {
+    if (state.tracking) stopTracking();
+    state.routeReqId++;
+    setLoading(false);
+    removePoint('dest');
+    clearRoutes();
+    map.closePopup();
+    if (state.start && state.start.source !== 'gps' && state.userPos) {
+      setPoint('start', { lat: state.userPos.lat, lng: state.userPos.lng, label: '📍 我的位置（±' + Math.round(state.userPos.acc) + 'm）', source: 'gps' }, { route: false });
+    }
+    if (state.start) map.setView([state.start.lat, state.start.lng], 15);
+    toast('已清除目的地與路線');
+  });
+
+  $('stepsToggle').addEventListener('click', function () { setStepsOpen(!state.stepsOpen); });
+
+  $('stepsList').addEventListener('click', function (e) {
+    const li = e.target.closest('li[data-i]');
+    if (li) focusStep(parseInt(li.dataset.i, 10));
+  });
+
+  $('altList').addEventListener('click', function (e) {
+    const b = e.target.closest('.alt-item');
+    if (b) selectRoute(parseInt(b.dataset.i, 10));
+  });
+
+  window.addEventListener('resize', function () { map.invalidateSize(); });
+  window.addEventListener('offline', function () { toast('📡 網絡已中斷，搜尋及路線功能暫時無法使用', 'error', 5000); });
+  window.addEventListener('online', function () { toast('✅ 網絡已恢復', 'success'); });
+
+  /* =========================================================
+   * 啟動
+   * ========================================================= */
+  setTimeout(function () { map.invalidateSize(); }, 200);
+  locate(false);
+})();
+</script>
+</body>
+</html>
