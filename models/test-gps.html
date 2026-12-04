@@ -325,8 +325,8 @@
   'use strict';
 
   /* =========================================================
-   * 設定
-   * ========================================================= */
+- 設定
+- ========================================================= */
   const CONFIG = {
     presets: {
       central: { lat: 22.2819, lng: 114.1582, label: '中環' },
@@ -371,8 +371,8 @@
   ];
 
   /* =========================================================
-   * 工具
-   * ========================================================= */
+- 工具
+- ========================================================= */
   const $ = (id) => document.getElementById(id);
   const icon = (name, cls) => '<svg class="i' + (cls ? ' ' + cls : '') + '"><use href="#i-' + name + '"/></svg>';
 
@@ -489,8 +489,8 @@
   const isMobile = () => window.matchMedia('(max-width: 899px)').matches;
 
   /* =========================================================
-   * Leaflet
-   * ========================================================= */
+- Leaflet
+- ========================================================= */
   if (typeof L === 'undefined') {
     const f = document.createElement('div');
     f.id = 'fatal';
@@ -526,8 +526,8 @@
   map.on('dragstart', function () { state.lastUserPan = Date.now(); });
 
   /* =========================================================
-   * 起點 / 目的地
-   * ========================================================= */
+- 起點 / 目的地
+- ========================================================= */
   function updateRouteBtn() { $('routeBtn').disabled = !(state.start && state.dest); }
 
   async function reverseGeocode(lat, lng) {
@@ -587,8 +587,8 @@
   }
 
   /* =========================================================
-   * GPS
-   * ========================================================= */
+- GPS
+- ========================================================= */
   function updateUserMarker(pos) {
     const ll = [pos.lat, pos.lng];
     if (!markers.user) {
@@ -665,8 +665,8 @@
   }
 
   /* =========================================================
-   * 地點搜尋（Nominatim，400ms debounce）
-   * ========================================================= */
+- 地點搜尋（Nominatim，400ms debounce）
+- ========================================================= */
   async function searchPlaces(q, signal) {
     const base = CONFIG.nominatim + '/search?format=jsonv2&limit=8&accept-language=' + encodeURIComponent(CONFIG.lang) +
       '&viewbox=' + CONFIG.viewbox + '&bounded=0&q=' + encodeURIComponent(q);
@@ -764,9 +764,9 @@
   }
 
   /* =========================================================
-   * 共用路線模型
-   * route = { kind, duration, distance, latlngs, cum, total, segments[], steps[], ... }
-   * ========================================================= */
+- 共用路線模型
+- route = { kind, duration, distance, latlngs, cum, total, segments[], steps[], ... }
+- ========================================================= */
   function buildCum(r) {
     r.cum = [0];
     for (let i = 1; i < r.latlngs.length; i++) r.cum.push(r.cum[i - 1] + haversine(r.latlngs[i - 1], r.latlngs[i]));
@@ -929,8 +929,8 @@
   }
 
   /* =========================================================
-   * 規劃路線
-   * ========================================================= */
+- 規劃路線
+- ========================================================= */
   async function planRoute(opts) {
     opts = opts || {};
     if (!state.start) { toast('請先設定起點'); return; }
@@ -984,11 +984,43 @@
     if (far.some(function (x) { return x > 300; })) toast('起點或目的地離路有啲遠（約 ' + fmtDistance(Math.max.apply(null, far)) + '），已接駁到最近嘅路。', null, 5000);
   }
 
+  function isSameLineBacktrack(it) {
+    const tLegs = (it.legs || []).filter(function (l) {
+      return l.mode !== 'WALK' && l.mode !== 'BIKE';
+    });
+    for (let i = 0; i < tLegs.length - 1; i++) {
+      const a = tLegs[i], b = tLegs[i + 1];
+      const idA = (a.routeShortName || a.displayName || '').trim();
+      const idB = (b.routeShortName || b.displayName || '').trim();
+      if (!idA || idA !== idB || a.mode !== b.mode) continue;
+
+      // 1) 第二程有冇經過返第一程上車站（例如 火炭 -> 沙田 -> 火炭 -> 粉嶺）
+      const fromA = (a.from && a.from.name || '').trim();
+      if (fromA) {
+        const stopsB = (b.intermediateStops || []).map(function (s) { return (s.name || '').trim(); });
+        if (b.to && b.to.name) stopsB.push(b.to.name.trim());
+        if (stopsB.indexOf(fromA) >= 0) return true;
+      }
+
+      // 2) 方向向量內積 < 0：代表同一條線反方向折返
+      const v1x = a.to.lon - a.from.lon, v1y = a.to.lat - a.from.lat;
+      const v2x = b.to.lon - b.from.lon, v2y = b.to.lat - b.from.lat;
+      if (v1x * v2x + v1y * v2y < 0) return true;
+    }
+    return false;
+  }
+
+  function transitScore(r) {
+    const endSec = new Date(r.endTime).getTime() / 1000;
+    const transferPenalty = (r.transfers || 0) * 240; // 每轉一次車加 4 分鐘權重
+    return endSec + transferPenalty;
+  }
+
   async function planTransit(reqId, opts) {
     const s = state.start, d = state.dest;
     const url = CONFIG.transitPlan + '?fromPlace=' + s.lat.toFixed(6) + ',' + s.lng.toFixed(6) +
       '&toPlace=' + d.lat.toFixed(6) + ',' + d.lng.toFixed(6) +
-      '&time=' + encodeURIComponent(new Date().toISOString()) + '&numItineraries=6&detailedTransfers=false';
+      '&time=' + encodeURIComponent(new Date().toISOString()) + '&numItineraries=12&detailedTransfers=false';
     let data = null, err = null;
     try { data = await fetchJSON(url, { timeout: CONFIG.transitTimeout }); }
     catch (e) { err = e; }
@@ -996,7 +1028,7 @@
 
     if (!data) { clearRoutes(); showNetworkError(err); return; }
 
-    const its = (data.itineraries || []).filter(function (it) {
+    let its = (data.itineraries || []).filter(function (it) {
       return it.legs && it.legs.some(function (l) { return l.mode !== 'WALK' && l.mode !== 'BIKE'; });
     });
 
@@ -1010,10 +1042,14 @@
       return;
     }
 
-    // 轉換、去重（同一組路線只保留最早到達嗰班），以到達時間排序
+    // 過濾同線反方向折返方案（如果全部都係折返先保留做保底）
+    const cleanIts = its.filter(function (it) { return !isSameLineBacktrack(it); });
+    if (cleanIts.length) its = cleanIts;
+
+    // 轉換、按「到達時間 + 轉車懲罰」排序、去重
     const seen = {};
     const routes = its.map(prepareTransitItinerary)
-      .sort(function (a, b) { return new Date(a.endTime) - new Date(b.endTime) || a.duration - b.duration; })
+      .sort(function (a, b) { return transitScore(a) - transitScore(b) || a.duration - b.duration; })
       .filter(function (r) { if (seen[r.signature]) return false; seen[r.signature] = true; return true; })
       .slice(0, 5);
     applyRoutes(routes, opts);
@@ -1071,8 +1107,8 @@
   }
 
   /* =========================================================
-   * 繪製
-   * ========================================================= */
+- 繪製
+- ========================================================= */
   function drawRoutes() {
     routeLayer.clearLayers();
     const routes = state.routes;
@@ -1125,8 +1161,8 @@
   }
 
   /* =========================================================
-   * 資訊面板
-   * ========================================================= */
+- 資訊面板
+- ========================================================= */
   function chipsHtml(r) {
     return r.chips.map(function (c) {
       if (c.walk) return '<span class="chip walk">' + icon('walk') + c.mins + '</span>';
@@ -1142,8 +1178,13 @@
 
     if (r.kind === 'transit') {
       $('sumMeta').textContent = fmtClock(r.startTime, r.tz) + ' 出發 · ' + fmtClock(r.endTime, r.tz) + ' 到達';
-      $('sumNote').textContent = (r.transfers ? '轉車 ' + r.transfers + ' 次' : '唔使轉車') + ' · 步行約 ' + fmtDistance(r.walk) +
-        (state.selected === 0 ? '' : ' · 比最早嗰個方案遲 ' + fmtDuration((new Date(r.endTime) - new Date(state.routes[0].endTime)) / 1000) + ' 到');
+      let diffTxt = '';
+      if (state.selected > 0) {
+        const diffSec = (new Date(r.endTime) - new Date(state.routes[0].endTime)) / 1000;
+        if (diffSec >= 60) diffTxt = ' · 比推薦方案遲 ' + fmtDuration(diffSec) + ' 到';
+        else if (diffSec <= -60) diffTxt = ' · 比推薦方案早 ' + fmtDuration(-diffSec) + ' 到';
+      }
+      $('sumNote').textContent = (r.transfers ? '轉車 ' + r.transfers + ' 次' : '唔使轉車') + ' · 步行約 ' + fmtDistance(r.walk) + diffTxt;
     } else {
       $('sumMeta').textContent = fmtDistance(r.distance) + ' · 約 ' + fmtEta(r.duration) + ' 到達';
       $('sumNote').textContent = (r.summary ? '經 ' + r.summary : '') +
@@ -1158,7 +1199,7 @@
     } else {
       list.classList.remove('hidden');
       list.innerHTML = state.routes.map(function (x, i) {
-        const tag = i === 0 ? '<span class="opt-tag">' + (x.kind === 'transit' ? '最早到' : '最快') + '</span>' : '';
+        const tag = i === 0 ? '<span class="opt-tag">' + (x.kind === 'transit' ? '推薦' : '最快') + '</span>' : '';
         if (x.kind === 'transit') {
           return '<button class="opt' + (i === state.selected ? ' sel' : '') + '" data-i="' + i + '">' +
             '<div class="opt-top"><span class="opt-time">' + fmtDuration(x.duration) + '</span>' + tag +
@@ -1202,8 +1243,8 @@
   }
 
   /* =========================================================
-   * 跟隨模式
-   * ========================================================= */
+- 跟隨模式
+- ========================================================= */
   function locateOnRoute(r, p) {
     const kx = 111320 * Math.cos(p.lat * Math.PI / 180), ky = 110540;
     let best = { dist: Infinity, along: 0 };
@@ -1322,8 +1363,8 @@
   });
 
   /* =========================================================
-   * 事件
-   * ========================================================= */
+- 事件
+- ========================================================= */
   setupAutocomplete('start');
   setupAutocomplete('dest');
 
